@@ -88,6 +88,7 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 .chip[aria-pressed="true"]{background:var(--sel);color:var(--sel-fg)}
 .chip[aria-pressed="true"] .ck{display:block}
 .chip[aria-pressed="true"] small{display:none}
+.chip.brand{padding-left:13px}
 .chip.more{background:transparent;border:1.5px dashed var(--line);padding-left:13px}
 .chip.mddf{background:var(--mdd-bg);border-color:var(--mdd-line);color:var(--mdd)}
 .chip.mddf[aria-pressed="true"]{background:var(--mdd);border-color:var(--mdd);color:var(--mdd-fg)}
@@ -613,13 +614,18 @@ const FILTER_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 const DOWN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>';
 
 /* ---------- État de la recherche guidée ---------- */
-const G = {cat:null, flavors:new Set(), fresh:'any', sweet:'any', acid:false, mdd:false, salt:false, zero:false, allFlavors:false, open:false};
+const G = {cat:null, flavors:new Set(), brands:new Set(), allBrands:false, fresh:'any', sweet:'any', acid:false, mdd:false, salt:false, zero:false, allFlavors:false, open:false};
 const FRESH = [['any','Peu importe'],['0','Pas frais'],['1','Un peu'],['2','Frais'],['3','Très frais']];
 const SWEET = [['any','Peu importe'],['0','Pas sucré'],['1','Un peu'],['2','Sucré'],['3','Très sucré']];
 const lvlOk = (v, want) => want==='any' ? true : v==null ? false : want==='2' ? v>=2 : v===+want;
 
+/* Vraies marques par ordre alphabétique, puis la gamme sans marque et la marque inconnue */
+const noBrand = b => /^(Gamme|Marque non)/.test(b);
+const BRANDS = [...new Set(P.map(p => p.brand))].sort((a,b) => (noBrand(a)-noBrand(b)) || a.localeCompare(b,'fr'));
+
 function passGuide(p, skip){
   if (skip!=='cat' && G.cat && p.cat!==G.cat) return false;
+  if (skip!=='brand' && G.brands.size && !G.brands.has(p.brand)) return false;
   for (const f of G.flavors) if (!p.tags.has(f) && !p.groups.has(f)) return false;
   if (!lvlOk(p.frais, G.fresh) || !lvlOk(p.sucre, G.sweet)) return false;
   if (G.acid && !p.acid) return false;
@@ -628,7 +634,7 @@ function passGuide(p, skip){
   if (G.zero && !p.zero) return false;
   return true;
 }
-function guideCount(){ return (G.cat?1:0) + G.flavors.size + (G.fresh!=='any') + (G.sweet!=='any') + G.acid + G.mdd + G.salt + G.zero; }
+function guideCount(){ return (G.cat?1:0) + G.flavors.size + G.brands.size + (G.fresh!=='any') + (G.sweet!=='any') + G.acid + G.mdd + G.salt + G.zero; }
 
 function compute(skip){
   const {f, words} = parseQuery(state.q);
@@ -716,7 +722,7 @@ function renderGuide(total){
   const hasQ = !!state.q.trim();
   if (hasQ && !G.open){
     const n = guideCount();
-    el.innerHTML = `<div class="refine"><button type="button" data-act="open">${FILTER_ICON}Affiner : type, goût, fraîcheur, sucre${n?` <span class="n">${n}</span>`:''}</button></div>`;
+    el.innerHTML = `<div class="refine"><button type="button" data-act="open">${FILTER_ICON}Affiner : type, goût, marque, fraîcheur${n?` <span class="n">${n}</span>`:''}</button></div>`;
     return;
   }
   const catCounts = Object.fromEntries(CAT_ORDER.map(c => [c, compute('cat').res.filter(p=>p.cat===c).length]));
@@ -731,6 +737,14 @@ function renderGuide(total){
   const shown = G.allFlavors ? flv : flv.slice(0, LIM);
   const chips = shown.map(x => `<button type="button" class="chip" data-flv="${esc(x.t)}" aria-pressed="${G.flavors.has(x.t)}"><span class="fdot" style="background:${colOf(x.t)}"></span>${esc(x.t)}<small>${x.n}</small>${CK}</button>`).join('')
     + (extra>0 ? `<button type="button" class="chip more" data-act="flv">${G.allFlavors?'Moins de goûts':`+ ${extra} goûts`}</button>` : '');
+  /* Marques : plusieurs choix possibles (l'une OU l'autre). Repliées = les plus fournies ; dépliées = ordre alphabétique. */
+  const bPool = compute('brand').res;
+  const allB = BRANDS.map(b => ({b, n: bPool.filter(p => p.brand===b).length})).filter(x => x.n>0 || G.brands.has(x.b));
+  const BLIM = allB.length <= 10 ? 10 : 8, bExtra = allB.length - BLIM;
+  const topB = new Set([...allB].sort((a,b) => (G.brands.has(b.b)-G.brands.has(a.b)) || b.n-a.n).slice(0, Math.max(BLIM, G.brands.size)).map(x => x.b));
+  const brandChips = (G.allBrands ? allB : allB.filter(x => topB.has(x.b)))
+    .map(x => `<button type="button" class="chip brand" data-brand="${esc(x.b)}" aria-pressed="${G.brands.has(x.b)}">${CK}${esc(x.b)}<small>${x.n}</small></button>`).join('')
+    + (bExtra>0 && allB.length>topB.size ? `<button type="button" class="chip more" data-act="brands">${G.allBrands?'Moins de marques':`+ ${allB.length-topB.size} marque${allB.length-topB.size>1?'s':''}`}</button>` : '');
   const scale = (key, opts) => `<div class="scale" role="group">${opts.map(([v,l]) => `<button type="button" data-${key}="${v}" aria-pressed="${G[key]===v}">${l}</button>`).join('')}</div>`;
   const extras = [['mdd','MDD seulement','mddf'],['acid','Acidulé',''],['salt','Sel de nicotine',''],['zero','Existe en 0 mg','']]
     .map(([k,l,c]) => `<button type="button" class="chip ${c}" data-x="${k}" aria-pressed="${G[k]}">${CK}${l}</button>`).join('');
@@ -744,8 +758,9 @@ function renderGuide(total){
     <div class="step"><span class="lbl"><b>2</b>Goût</span><div class="chipset">${chips || '<span class="count">Aucun autre goût possible avec ces choix.</span>'}</div></div>
     <div class="step"><span class="lbl"><b>3</b>Fraîcheur</span>${scale('fresh', FRESH)}</div>
     <div class="step"><span class="lbl"><b>4</b>Sucre</span>${scale('sweet', SWEET)}</div>
+    <div class="step"><span class="lbl"><b>5</b>Marque</span><div class="chipset">${brandChips || '<span class="count">Aucune marque possible avec ces choix.</span>'}</div></div>
     <div class="step"><span class="lbl">En plus</span><div class="chipset">${extras}</div></div>
-    ${guideCount() ? `<button type="button" class="see" data-act="see">${DOWN}Voir les ${total} produit${total>1?'s':''}</button>` : ''}`;
+    ${guideCount() && total ? `<button type="button" class="see" data-act="see">${DOWN}${total>1?`Voir les ${total} produits`:'Voir le produit'}</button>` : ''}`;
 }
 
 $('#guideInner').addEventListener('click', e => {
@@ -753,17 +768,19 @@ $('#guideInner').addEventListener('click', e => {
   const d = b.dataset;
   if (d.cat) G.cat = G.cat===d.cat ? null : d.cat;
   else if (d.flv) G.flavors.has(d.flv) ? G.flavors.delete(d.flv) : G.flavors.add(d.flv);
+  else if (d.brand) G.brands.has(d.brand) ? G.brands.delete(d.brand) : G.brands.add(d.brand);
   else if (d.fresh) G.fresh = d.fresh;
   else if (d.sweet) G.sweet = d.sweet;
   else if (d.x) G[d.x] = !G[d.x];
   else if (d.act==='flv') G.allFlavors = !G.allFlavors;
+  else if (d.act==='brands') G.allBrands = !G.allBrands;
   else if (d.act==='open') G.open = true;
   else if (d.act==='close') G.open = false;
   else if (d.act==='reset') { resetGuide(); setQ(''); return; }
   else if (d.act==='see') { $('#list').scrollIntoView({behavior:'smooth', block:'start'}); return; }
   render();
 });
-function resetGuide(){ Object.assign(G, {cat:null, fresh:'any', sweet:'any', acid:false, mdd:false, salt:false, zero:false, allFlavors:false, open:false}); G.flavors.clear(); }
+function resetGuide(){ Object.assign(G, {cat:null, fresh:'any', sweet:'any', acid:false, mdd:false, salt:false, zero:false, allFlavors:false, allBrands:false, open:false}); G.flavors.clear(); G.brands.clear(); }
 
 /* ---------- Fiches ---------- */
 function gauge(label, v, cls){
@@ -817,6 +834,7 @@ function render(){
     const undo = [];
     if (G.cat) undo.push(['cat', CATS[G.cat].label]);
     for (const t of G.flavors) undo.push(['flv:'+t, t]);
+    for (const b of G.brands) undo.push(['brand:'+b, b]);
     if (G.fresh!=='any') undo.push(['fresh', FRESH.find(x=>x[0]===G.fresh)[1]]);
     if (G.sweet!=='any') undo.push(['sweet', SWEET.find(x=>x[0]===G.sweet)[1]]);
     for (const k of ['acid','mdd','salt','zero']) if (G[k]) undo.push([k, {acid:'Acidulé',mdd:'MDD seulement',salt:'Sel de nicotine',zero:'0 mg'}[k]]);
@@ -857,7 +875,7 @@ $('#list').addEventListener('click', e => {
   const g = e.target.closest('[data-go]'); if (g) { go(g.dataset.go); return; }
   const u = e.target.closest('[data-undo]'); if (!u) return;
   const k = u.dataset.undo;
-  if (k==='cat') G.cat = null; else if (k.startsWith('flv:')) G.flavors.delete(k.slice(4));
+  if (k==='cat') G.cat = null; else if (k.startsWith('flv:')) G.flavors.delete(k.slice(4)); else if (k.startsWith('brand:')) G.brands.delete(k.slice(6));
   else if (k==='fresh' || k==='sweet') G[k] = 'any'; else if (k==='q') { setQ(''); return; } else G[k] = false;
   render();
 });
